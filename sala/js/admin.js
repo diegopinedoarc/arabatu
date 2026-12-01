@@ -8,7 +8,10 @@ const { user, profile } = await requireSession({ admin: true });
 $("#user-chip").innerHTML = `Hola, <b>${esc((profile.name || "").split(" ")[0] || "admin")}</b>`;
 $$("[data-logout]").forEach((b) => b.addEventListener("click", logoutAndLeave));
 
-let guiones = [], materiales = [];
+let guiones = [], materiales = [], grupos = [], gruposOk = true;
+const HEX = /^#[0-9a-f]{6}$/i;
+const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(",");
+const gVars = (g) => (g && HEX.test(g.color || "") ? ` style="--gc:${g.color};--gc-rgb:${rgbOf(g.color)}"` : "");
 let parsed = null;          // resultado de parseLink del formulario
 let editingId = null;       // id del material en edición
 let tipoTocado = false;     // si el admin eligió el tipo a mano
@@ -16,8 +19,10 @@ const guionName = () => new Map(guiones.map((g) => [g.id, g.nombre]));
 
 async function loadAll() {
   [guiones, materiales] = await Promise.all([fb.listGuiones(), fb.listMateriales()]);
+  try { grupos = await fb.listGrupos(); gruposOk = true; }
+  catch (err) { console.warn("Grupos no disponibles (¿reglas sin publicar?)", err); grupos = []; gruposOk = false; }
 }
-function renderAll() { renderGuionSelects(); renderInstList(); renderMateriales(); renderGuiones(); renderImport(); }
+function renderAll() { renderGuionSelects(); renderInstList(); renderMateriales(); renderGrupos(); renderGuiones(); renderImport(); }
 
 // ---------- Pestañas ----------
 function showTab(name) {
@@ -231,16 +236,22 @@ function renderGuiones() {
   const counts = new Map();
   materiales.forEach((m) => counts.set(m.guionId, (counts.get(m.guionId) || 0) + 1));
   $("#guion-list").innerHTML = guiones.length
-    ? guiones.map((g, i) => `
-      <div class="item" data-id="${esc(g.id)}">
-        <div class="item-main"><b>${esc(g.nombre)}</b><span>${counts.get(g.id) || 0} material${(counts.get(g.id) || 0) === 1 ? "" : "es"}</span></div>
+    ? guiones.map((g, i) => {
+      const gr = grupos.find((x) => x.id === g.grupoId);
+      return `
+      <div class="item${gr ? " has-grupo" : ""}" data-id="${esc(g.id)}"${gVars(gr)}>
+        <div class="item-main"><b>${esc(g.nombre)}</b><span>${counts.get(g.id) || 0} material${(counts.get(g.id) || 0) === 1 ? "" : "es"}${gr ? ` · ${esc(gr.nombre)}` : ""}</span></div>
+        ${gruposOk ? `<select class="select sm" data-act="grupo" aria-label="Grupo de ${esc(g.nombre)}">
+          <option value="">Sin grupo</option>
+          ${grupos.map((x) => `<option value="${esc(x.id)}"${x.id === g.grupoId ? " selected" : ""}>${esc(x.nombre)}</option>`).join("")}
+        </select>` : ""}
         <div class="item-actions">
           <button class="btn-icon" data-act="up" ${i === 0 ? "disabled" : ""} aria-label="Subir" type="button">${ICON.up}</button>
           <button class="btn-icon" data-act="down" ${i === guiones.length - 1 ? "disabled" : ""} aria-label="Bajar" type="button">${ICON.down}</button>
           <button class="btn-icon" data-act="rename" aria-label="Renombrar" type="button">${ICON.edit}</button>
           <button class="btn-icon" data-act="del" aria-label="Eliminar" type="button" style="color:var(--danger)">${ICON.trash}</button>
         </div>
-      </div>`).join("")
+      </div>`; }).join("")
     : `<div class="empty">Todavía no hay guiones. Creá el primero arriba.</div>`;
 }
 $("#guion-form").addEventListener("submit", async (e) => {
@@ -252,7 +263,7 @@ $("#guion-form").addEventListener("submit", async (e) => {
   catch (err) { console.error(err); toast("No se pudo crear el guion.", true); }
 });
 $("#guion-list").addEventListener("click", async (e) => {
-  const btn = e.target.closest("[data-act]");
+  const btn = e.target.closest("button[data-act]");
   if (!btn) return;
   const id = btn.closest(".item").dataset.id;
   const g = guiones.find((x) => x.id === id);
@@ -274,6 +285,89 @@ $("#guion-list").addEventListener("click", async (e) => {
     }
     await loadAll(); renderAll();
   } catch (err) { console.error(err); toast("No se pudo completar la acción.", true); }
+});
+
+// Asignar un guion a un grupo (o dejarlo sin grupo)
+$("#guion-list").addEventListener("change", async (e) => {
+  const sel = e.target.closest('select[data-act="grupo"]');
+  if (!sel) return;
+  const id = sel.closest(".item").dataset.id;
+  try { await fb.patchGuion(id, { grupoId: sel.value }); await loadAll(); renderAll(); toast(sel.value ? "Guion asignado al grupo." : "Guion sin grupo."); }
+  catch (err) { console.error(err); toast("No se pudo asignar el grupo.", true); }
+});
+
+// ---------- Grupos de color ----------
+const SWATCHES = ["#22c55e", "#3b82f6", "#a855f7", "#ec4899", "#ef4444", "#f97316", "#eab308", "#14b8a6"];
+$("#gr-swatches").innerHTML = SWATCHES.map((c) => `<button class="swatch" type="button" data-color="${c}" style="--c:${c}" aria-label="Color ${c}"></button>`).join("");
+function updatePreview() {
+  const c = $("#gr-color").value, box = $("#gr-preview");
+  box.style.setProperty("--gc", c); box.style.setProperty("--gc-rgb", rgbOf(c));
+  $("#gr-preview-name").textContent = $("#gr-nombre").value.trim() || "Nombre del grupo";
+}
+$("#gr-swatches").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-color]");
+  if (b) { $("#gr-color").value = b.dataset.color; updatePreview(); }
+});
+$("#gr-color").addEventListener("input", updatePreview);
+$("#gr-nombre").addEventListener("input", updatePreview);
+function renderGrupos() {
+  $("#grupos-warn").hidden = gruposOk;
+  $("#grupo-form").hidden = !gruposOk; $("#gr-preview").hidden = !gruposOk;
+  const n = new Map();
+  guiones.forEach((g) => g.grupoId && n.set(g.grupoId, (n.get(g.grupoId) || 0) + 1));
+  $("#grupo-list").innerHTML = !gruposOk ? "" : grupos.length
+    ? grupos.map((g, i) => `
+      <div class="item has-grupo" data-id="${esc(g.id)}"${gVars(g)}>
+        <span class="gr-dot" aria-hidden="true"></span>
+        <div class="item-main"><b>${esc(g.nombre)}</b><span>${n.get(g.id) || 0} guion${(n.get(g.id) || 0) === 1 ? "" : "es"}</span></div>
+        <div class="item-actions">
+          <input type="color" data-act="color" value="${HEX.test(g.color || "") ? g.color : "#22c55e"}" aria-label="Cambiar color de ${esc(g.nombre)}" />
+          <button class="btn-icon" data-act="up" ${i === 0 ? "disabled" : ""} aria-label="Subir" type="button">${ICON.up}</button>
+          <button class="btn-icon" data-act="down" ${i === grupos.length - 1 ? "disabled" : ""} aria-label="Bajar" type="button">${ICON.down}</button>
+          <button class="btn-icon" data-act="rename" aria-label="Renombrar" type="button">${ICON.edit}</button>
+          <button class="btn-icon" data-act="del" aria-label="Eliminar" type="button" style="color:var(--danger)">${ICON.trash}</button>
+        </div>
+      </div>`).join("")
+    : `<div class="empty">Todavía no hay grupos. Creá el primero arriba.</div>`;
+}
+$("#grupo-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const nombre = $("#gr-nombre").value.trim();
+  if (!nombre) return;
+  if (grupos.some((g) => g.nombre.toLowerCase() === nombre.toLowerCase())) { toast("Ya existe un grupo con ese nombre.", true); return; }
+  try { await fb.saveGrupo(null, { nombre, color: $("#gr-color").value }); $("#gr-nombre").value = ""; updatePreview(); await loadAll(); renderAll(); toast("Grupo creado."); }
+  catch (err) { console.error(err); toast("No se pudo crear el grupo.", true); }
+});
+$("#grupo-list").addEventListener("click", async (e) => {
+  const btn = e.target.closest("button[data-act]");
+  if (!btn) return;
+  const id = btn.closest(".item").dataset.id;
+  const g = grupos.find((x) => x.id === id);
+  const i = grupos.indexOf(g);
+  try {
+    if (btn.dataset.act === "rename") {
+      const nombre = prompt("Nuevo nombre del grupo:", g.nombre)?.trim();
+      if (!nombre || nombre === g.nombre) return;
+      await fb.patchGrupo(id, { nombre });
+    } else if (btn.dataset.act === "del") {
+      const n = guiones.filter((x) => x.grupoId === id).length;
+      if (!confirm(`¿Eliminar el grupo “${g.nombre}”?${n ? ` Sus ${n} guion${n === 1 ? "" : "es"} quedarán sin grupo (no se borra ningún material).` : ""}`)) return;
+      await fb.deleteGrupo(id);
+    } else {
+      const other = grupos[btn.dataset.act === "up" ? i - 1 : i + 1];
+      if (!other) return;
+      await Promise.all([fb.patchGrupo(g.id, { orden: other.orden }), fb.patchGrupo(other.id, { orden: g.orden })]);
+    }
+    await loadAll(); renderAll();
+  } catch (err) { console.error(err); toast("No se pudo completar la acción.", true); }
+});
+// Cambiar el color de un grupo existente (se guarda al cerrar el selector)
+$("#grupo-list").addEventListener("change", async (e) => {
+  const inp = e.target.closest('input[data-act="color"]');
+  if (!inp) return;
+  const id = inp.closest(".item").dataset.id;
+  try { await fb.patchGrupo(id, { color: inp.value }); await loadAll(); renderAll(); toast("Color actualizado."); }
+  catch (err) { console.error(err); toast("No se pudo cambiar el color.", true); }
 });
 
 // ---------- Importar el contenido de la sala anterior ----------

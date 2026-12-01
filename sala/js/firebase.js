@@ -90,3 +90,20 @@ export const setFavorito = (uid, materialId, on) => {
   const ref = doc(db, "users", uid, "favoritos", materialId);
   return on ? setDoc(ref, { creadoEn: serverTimestamp() }) : deleteDoc(ref);
 };
+
+// ---------- Grupos de guiones (color y nombre; cada guion puede pertenecer a uno) ----------
+export const listGrupos = async () => rows(await getDocs(collection(db, "grupos"))).sort((a, b) => (a.orden ?? 0) - (b.orden ?? 0));
+export async function saveGrupo(id, data) {
+  if (id) { await updateDoc(doc(db, "grupos", id), data); return id; }
+  const ref = await addDoc(collection(db, "grupos"), { orden: Date.now(), ...data });
+  return ref.id;
+}
+export const patchGrupo = (id, patch) => updateDoc(doc(db, "grupos", id), patch);
+// Al borrar un grupo sus guiones quedan "sin grupo"; no se borra ningún material
+export async function deleteGrupo(id) {
+  const snap = await getDocs(query(collection(db, "guiones"), where("grupoId", "==", id)));
+  const batch = writeBatch(db);
+  snap.docs.forEach((d) => batch.update(d.ref, { grupoId: "" }));
+  batch.delete(doc(db, "grupos", id));
+  await batch.commit();
+}

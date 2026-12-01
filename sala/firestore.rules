@@ -58,6 +58,11 @@ service cloud.firestore {
       allow read: if salaAprobado();
       allow write: if salaAdmin();
     }
+    // Grupos de color de los guiones — leen los aprobados, escribe solo el admin
+    match /grupos/{id} {
+      allow read: if salaAprobado();
+      allow write: if salaAdmin();
+    }
     match /materiales/{id} {
       allow read: if salaAprobado();
       allow write: if salaAdmin();

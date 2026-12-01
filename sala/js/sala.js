@@ -30,9 +30,24 @@ try {
   toast("No se pudo cargar el material. Revisá tu conexión.", true);
 }
 const guionName = new Map(guiones.map((g) => [g.id, g.nombre]));
+
+// ---------- Grupos de color de los guiones ----------
+// Cada guion puede pertenecer a un grupo (nombre + color). Sin reglas publicadas o sin grupos, todo se ve como antes.
+let grupos = [];
+try { grupos = await fb.listGrupos(); } catch (err) { console.warn("Grupos no disponibles (¿reglas de Firestore sin publicar?)", err); }
+const HEX = /^#[0-9a-f]{6}$/i;
+grupos = grupos.filter((g) => HEX.test(g.color || ""));
+const grupoById = new Map(grupos.map((g) => [g.id, g]));
+const guionById = new Map(guiones.map((g) => [g.id, g]));
+const grupoDe = (guionId) => grupoById.get(guionById.get(guionId)?.grupoId) || null;
+const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(",");
+const gStyle = (g) => (g ? ` style="--gc:${g.color};--gc-rgb:${rgbOf(g.color)}"` : "");
+const gClass = (g) => (g ? " has-grupo" : "");
+
 materiales = materiales.map((m) => ({
   ...m,
   _guion: guionName.get(m.guionId) || "",
+  _grupo: grupoDe(m.guionId),
   _thumb: thumbUrl(m.servicio, m.externalId),
 }));
 // Videos o audios de un guion, en orden de práctica (el mismo orden que se ve en la administración: arriba = primero)
@@ -88,28 +103,45 @@ function renderAlbumGrid(words) {
   });
   const noun = (n) => (n === 1 ? "guion" : "guiones");
   $("#hero-sub").textContent = words.length ? `${list.length} de ${all.length} ${noun(all.length)}` : `${all.length} ${noun(all.length)}`;
-  $("#albums").innerHTML = list
-    .map((a) => {
-      const vids = albumMats(a.id, "video"), auds = albumMats(a.id, "audio");
-      const first = vids[0] || auds[0];
-      const meta = [vids.length && countText(vids.length, "video", "videos"), auds.length && countText(auds.length, "audio", "audios")].filter(Boolean).join(" · ");
-      return `
-      <a class="acard" href="#guion/${encodeURIComponent(a.id)}" data-aid="${esc(a.id)}">
+  const albumCard = (a) => {
+    const vids = albumMats(a.id, "video"), auds = albumMats(a.id, "audio");
+    const first = vids[0] || auds[0];
+    const gr = grupoById.get(a.grupoId) || null;
+    const meta = [vids.length && countText(vids.length, "video", "videos"), auds.length && countText(auds.length, "audio", "audios")].filter(Boolean).join(" · ");
+    return `
+      <a class="acard${gClass(gr)}"${gStyle(gr)} href="#guion/${encodeURIComponent(a.id)}" data-aid="${esc(a.id)}">
         ${coverHTML(first, first._thumb)}
         <div class="card-body">
           <div class="card-title">${esc(a.nombre)}</div>
           <div class="card-meta">${meta}</div>
         </div>
       </a>`;
-    })
-    .join("");
+  };
+  // Con grupos: una sección por grupo (en el orden del admin) y al final los guiones sin grupo
+  const sections = [];
+  grupos.forEach((gr) => { const items = list.filter((a) => a.grupoId === gr.id); if (items.length) sections.push({ gr, items }); });
+  const rest = list.filter((a) => !grupoById.has(a.grupoId));
+  if (rest.length) sections.push({ gr: null, items: rest });
+  $("#albums").innerHTML = grupoById.size
+    ? sections
+        .map(({ gr, items }) => `
+      <section class="agroup${gr ? " has-grupo" : " agroup-rest"}"${gStyle(gr)}>
+        <header class="agroup-head">
+          ${gr ? '<span class="agroup-dot" aria-hidden="true"></span>' : ""}
+          <h2>${esc(gr ? gr.nombre : "Otros guiones")}</h2>
+          <span class="agroup-count">${countText(items.length, "guion", "guiones")}</span>
+        </header>
+        <div class="albums">${items.map(albumCard).join("")}</div>
+      </section>`)
+        .join("")
+    : `<div class="albums">${list.map(albumCard).join("")}</div>`;
   const empty = $("#empty");
   empty.hidden = list.length > 0;
   if (!list.length) empty.innerHTML = `<div class="big">🔍</div>No hay guiones con esa búsqueda.`;
 }
 
 const cardHTML = (m) => `
-      <div class="card${player.current?.id === m.id ? " is-playing" : ""}" data-id="${esc(m.id)}" role="button" tabindex="0" aria-label="${esc((m.tipo === "video" ? "Ver " : "Reproducir ") + m.titulo)}">
+      <div class="card${player.current?.id === m.id ? " is-playing" : ""}${gClass(m._grupo)}"${gStyle(m._grupo)} data-id="${esc(m.id)}" role="button" tabindex="0" aria-label="${esc((m.tipo === "video" ? "Ver " : "Reproducir ") + m.titulo)}">
         ${coverHTML(m, m._thumb).replace("</div>", `<span class="play-fab">${ICON.play}</span></div>`)}
         ${favBtn(m.id)}
         <div class="card-body">
@@ -378,7 +410,7 @@ function stopVideoPlayback() {
 function audioRowsHTML(list) {
   return list
     .map((a) => `
-      <div class="arow${a.servicio === "drive" ? " is-drive" : ""}" data-id="${esc(a.id)}">
+      <div class="arow${a.servicio === "drive" ? " is-drive" : ""}${gClass(a._grupo)}"${gStyle(a._grupo)} data-id="${esc(a.id)}">
         <button class="arow-play" type="button" aria-label="Escuchar ${esc(a.titulo)}">${ICON.play}</button>
         <div class="arow-main">
           <div class="arow-title">${esc(a.titulo)}</div>
@@ -416,7 +448,7 @@ function renderRelated(m) {
   $("#watch-grid").classList.toggle("has-side", vids.length > 0);
   $("#related-list").innerHTML = vids
     .map((v) => `
-      <a class="rel" href="#video/${encodeURIComponent(v.id)}" data-vid="${esc(v.id)}">
+      <a class="rel${gClass(v._grupo)}"${gStyle(v._grupo)} href="#video/${encodeURIComponent(v.id)}" data-vid="${esc(v.id)}">
         ${coverHTML(v, v._thumb)}
         <div class="rel-body">
           <div class="rel-title">${esc(v.titulo)}</div>
@@ -474,6 +506,12 @@ function showAlbum(a) {
   const first = vids[0] || auds[0];
   document.title = `${a.nombre} · Arabatu Bloco`;
   $("#album-title").textContent = a.nombre;
+  const gr = grupoById.get(a.grupoId) || null, av = $("#album-view");
+  av.classList.toggle("has-grupo", !!gr);
+  if (gr) { av.style.setProperty("--gc", gr.color); av.style.setProperty("--gc-rgb", rgbOf(gr.color)); }
+  else { av.style.removeProperty("--gc"); av.style.removeProperty("--gc-rgb"); }
+  $("#album-grupo").hidden = !gr;
+  $("#album-grupo").textContent = gr ? gr.nombre : "";
   $("#album-count").textContent = [vids.length && countText(vids.length, "video", "videos"), auds.length && countText(auds.length, "audio", "audios")].filter(Boolean).join(" · ");
   $("#album-cover").innerHTML = first ? coverHTML(first, first._thumb) : "";
   $("#album-audio").hidden = !auds.length;
@@ -484,7 +522,7 @@ function showAlbum(a) {
   $("#album-videos-title").hidden = !vids.length;
   $("#album-list").innerHTML = vids
     .map((m) => `
-      <div class="vrow" data-id="${esc(m.id)}" role="button" tabindex="0" aria-label="Ver ${esc(m.titulo)}">
+      <div class="vrow${gClass(m._grupo)}"${gStyle(m._grupo)} data-id="${esc(m.id)}" role="button" tabindex="0" aria-label="Ver ${esc(m.titulo)}">
         ${coverHTML(m, m._thumb)}
         <div>
           <div class="vrow-title">${esc(m.titulo)}</div>

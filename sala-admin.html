@@ -139,6 +139,22 @@
       <section class="panel" id="tab-guiones" hidden>
         <h2>Guiones</h2>
         <p class="hint">Cada guion es un álbum en la sala: en Videos aparece como portada con sus videos y, si cargaste audios del mismo guion, con el botón “Escuchar audio del guion”.</p>
+        <h3 class="subhead">Grupos de color</h3>
+        <p class="hint">Agrupá guiones por prioridad (por ejemplo “Guiones actuales” en verde). En la sala los álbumes se muestran bajo el nombre del grupo, con su color, y los videos y audios de esos guiones llevan un borde del mismo tono.</p>
+        <p class="hint warn" id="grupos-warn" hidden>No se pudieron leer los grupos. Publicá las reglas nuevas de Firestore (bloque “grupos”) y recargá.</p>
+        <form id="grupo-form" class="grupo-form">
+          <input class="input" id="gr-nombre" type="text" maxlength="40" placeholder="Nombre del grupo (ej: Guiones actuales)" autocomplete="off" />
+          <input type="color" id="gr-color" value="#22c55e" aria-label="Color del grupo" />
+          <div class="swatches" id="gr-swatches" role="group" aria-label="Colores sugeridos"></div>
+          <button class="btn btn-primary" type="submit">Agregar grupo</button>
+        </form>
+        <div class="gr-preview has-grupo" id="gr-preview" style="--gc:#22c55e;--gc-rgb:34,197,94">
+          <span class="gr-preview-dot"></span><span>Así se ve en la sala · <b id="gr-preview-name">Nombre del grupo</b></span>
+        </div>
+        <div class="list" id="grupo-list"></div>
+
+        <h3 class="subhead">Guiones</h3>
+        <p class="hint">Elegí el grupo de cada guion con el menú de su fila. Los que no tengan grupo se muestran aparte, sin color.</p>
         <form id="guion-form" class="actions" style="margin: 0 0 16px">
           <input class="input" id="g-nombre" type="text" maxlength="60" placeholder="Nombre del guion nuevo" style="flex: 1; min-width: 200px" />
           <button class="btn btn-primary" type="submit">Agregar</button>
